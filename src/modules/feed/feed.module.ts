@@ -8,6 +8,7 @@ import { FeedService } from "./feed.service"
 import { FeedsController } from "./feeds.controller"
 import { HafasModule } from "./modules/hafas/hafas.module"
 import { MvgModule } from "./modules/mvg/mvg.module"
+import { AulosaModule } from "./modules/aulosa/aulosa.module"
 
 @Module({
   imports: [
@@ -17,6 +18,7 @@ import { MvgModule } from "./modules/mvg/mvg.module"
     OneBusAwayModule,
     HafasModule,
     MvgModule,
+    AulosaModule
   ],
   controllers: [FeedsController],
   providers: [FeedService, FeedSyncService],
