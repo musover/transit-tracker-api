@@ -10,6 +10,7 @@ import { AulosaApiClient, aulosaLineIdToHeadsign, aulosaLineIdToName, rgbaToHex 
 import { DateTimeService } from "src/modules/datetime/datetime.service";
 import { PinoLogger } from "nestjs-pino";
 import { StopNotFoundError } from "../../feed.errors";
+import ms from "ms";
 
 @RegisterFeedProvider("aulosa")
 export class AulosaService implements FeedProvider {
@@ -34,40 +35,40 @@ export class AulosaService implements FeedProvider {
         const stops = await this.apiClient.stops();
         const lines = await this.apiClient.lines();
 
-        let lineIds = routes.map(x => Number.parseInt(x.routeId.split("_")[0]));
+        const lineIds = routes.map(x => Number.parseInt(x.routeId.split("_")[0]));
 
-        let tripStops: TripStop[] = [];
+        const tripStops: TripStop[] = [];
 
-        for(let route of routes){
-            let routeId = route.routeId;
-            let lineId = Number.parseInt(route.routeId.split("_")[0]);
+        for(const route of routes){
+            const routeId = route.routeId;
+            const lineId = Number.parseInt(route.routeId.split("_")[0]);
 
-            let line = lines.result.lines.find(x => x.id === lineId);
+            const line = lines.result.lines.find(x => x.id === lineId);
 
             if (!line) {
                 continue;
             }
 
-            let stop = stops.result.stops.find(x => x.id.toString() === route.stopId);
+            const stop = stops.result.stops.find(x => x.id.toString() === route.stopId);
 
             if (!stop) {
                 continue;
             }
 
-            let headsign = aulosaLineIdToHeadsign(routeId);
+            const headsign = aulosaLineIdToHeadsign(routeId);
             const arrivals = await this.apiClient.arrivalsForStopAndLines(Number.parseInt(route.stopId), lineIds);
 
-            let filtered_arrivals = arrivals.result.arrivals.filter(
+            const filtered_arrivals = arrivals.result.arrivals.filter(
                 x => x.lineRef.toString() === lineId.toString()
             );
 
             for(let arrival of filtered_arrivals) {
-
-                let tripStop = {
+                const tripId = `${route.routeId}_${arrival.vehicleRef}`;
+                const tripStop = {
                     tripId: `${route.routeId}_${arrival.vehicleRef}`,
                     stopId: route.stopId,
                     routeId: route.routeId,
-                    routeName: line?.name,
+                    routeName: aulosaLineIdToName(line.id),
                     routeColor: rgbaToHex(line.name),
                     stopName: stop.name,
                     headsign: headsign,
@@ -78,7 +79,9 @@ export class AulosaService implements FeedProvider {
                     isRealtime: true                    
                 } as TripStop;
 
-                tripStops.push(tripStop);
+                if(!tripStops.find(x => x.tripId === tripId)) {
+                    tripStops.push(tripStop);
+                }
             }
         }
 
@@ -97,62 +100,75 @@ export class AulosaService implements FeedProvider {
     }
 
     async getStop(stopId: string): Promise<DeepReadonly<Stop>> {
-        const stops = await this.apiClient.stops();
-        const result = stops.result.stops.find(x => x.id.toString() === stopId);
-        if(!result) {
-            throw new StopNotFoundError(stopId);
-        }
+        return this.cache.cached(`stop-${stopId}`,
+            async () => {
+                const stops = await this.apiClient.stops();
+                const result = stops.result.stops.find(x => x.id.toString() === stopId);
+                if(!result) {
+                    throw new StopNotFoundError(stopId);
+                }
 
-        return {
-            stopId: result.id.toString(),
-            stopCode: null,
-            name: result.name,
-            lat: result.lat,
-            lon: result.lng
-        } as Stop;
+                return {
+                    stopId: result.id.toString(),
+                    stopCode: null,
+                    name: result.name,
+                    lat: result.lat,
+                    lon: result.lng
+                } as Stop;
+            },
+            ms("24h"),
+        );
+        
     }
 
     async getRoutesForStop(stopId: string): Promise<ReadonlyArray<DeepReadonly<StopRoute>>> {
-        const lines = await this.apiClient.lines();
-        const stops = await this.apiClient.stops();
+        return this.cache.cached(
+            `routesForStop-${stopId}`,
+            async () => {
+                const lines = await this.apiClient.lines();
+                const stops = await this.apiClient.stops();
 
-        let stop = stops.result.stops.find(x => x.id.toString() === stopId);
-        if(!stop) {
-            throw new StopNotFoundError(stopId);
-        }
+                const stop = stops.result.stops.find(x => x.id.toString() === stopId);
+                if(!stop) {
+                    throw new StopNotFoundError(stopId);
+                }
 
-        let actual_lines = stop.lines; // numeric IDs
+                const actual_lines = stop.lines; // numeric IDs
 
-        let resultArray: StopRoute[] = [];
+                const resultArray: StopRoute[] = [];
 
-        for(let line of lines.result.lines) {
-            if(!actual_lines.includes(line.id)) {
-                continue;
-            }
-            let name = aulosaLineIdToName(line.id);
-            let asc = line.stops.asc.find(x => x.id.toString() === stopId);
-            let desc = line.stops.desc.find(x => x.id.toString() === stopId);
-            let routeId = line.id.toString();
-            if (asc !== undefined) {
-                routeId = `${line.id}_asc`;
-            } else if (desc !== undefined) {
-                routeId = `${line.id}_desc`;
-            } else if (line.id === 7 && !asc && !desc) {
-                routeId = "7_asc"; // Half of the stops are missing in line 7.
-            }
+                for(let line of lines.result.lines) {
+                    if(!actual_lines.includes(line.id)) {
+                        continue;
+                    }
+                    const name = aulosaLineIdToName(line.id);
+                    const asc = line.stops.asc.find(x => x.id.toString() === stopId);
+                    const desc = line.stops.desc.find(x => x.id.toString() === stopId);
+                    let routeId = line.id.toString();
+                    if (asc !== undefined) {
+                        routeId = `${line.id}_asc`;
+                    } else if (desc !== undefined) {
+                        routeId = `${line.id}_desc`;
+                    } else if (line.id === 7 && !asc && !desc) {
+                        routeId = "7_asc"; // Half of the stops are missing in line 7.
+                    }
 
-            let headsign = aulosaLineIdToHeadsign(routeId);
-            let color = rgbaToHex(line.color);
+                    const headsign = aulosaLineIdToHeadsign(routeId);
+                    const color = rgbaToHex(line.color);
 
-            resultArray.push({
-                routeId: routeId,
-                name: name,
-                color: color,
-                headsigns: [headsign]
-            } as StopRoute);
-        }
+                    resultArray.push({
+                        routeId: routeId,
+                        name: name,
+                        color: color,
+                        headsigns: [headsign]
+                    } as StopRoute);
+                }
 
-        return resultArray;
+                return resultArray;
+            },
+            ms("1h")
+        );
+        
     }
     async getStopsInArea(bbox: BBox): Promise<ReadonlyArray<DeepReadonly<Stop>>> {
         const minLat = bbox[1];

@@ -204,7 +204,7 @@ export class AulosaApiClient {
   }
 
   public async arrivalsForStopAndLines(stopId: number, lineIds: Array<number>) {
-    const result = await fetch(`${this.baseUrl}estimatedTimetable/byStop/${encodeURIComponent(stopId)}` + new URLSearchParams({
+    const result = await fetch(`${this.baseUrl}estimatedTimetable/byStop/${encodeURIComponent(stopId)}?` + new URLSearchParams({
         lines: lineIds.map(x => x.toString()),
         previewMinutes: '30'
     }).toString());
